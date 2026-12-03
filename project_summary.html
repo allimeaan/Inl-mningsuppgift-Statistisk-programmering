@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Predicting hotel cancellations at booking time — project summary</title>
+<style>
+  @page { size: A4; margin: 9mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; color: #222; font-size: 9pt; line-height: 1.36; margin: 0; }
+  h1 { font-size: 16pt; line-height: 1.2; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: #666; margin: 0 0 12px; font-size: 9.6pt; }
+  h2 { font-size: 10.4pt; margin: 8px 0 3px; text-transform: uppercase; letter-spacing: 0.04em; color: #444; }
+  p { margin: 0 0 6px; }
+  ul { margin: 0; padding-left: 16px; }
+  li { margin: 0 0 3px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0 4px; }
+  .kpi { border: 1px solid #e2e2e2; border-radius: 6px; padding: 8px; }
+  .kpi b { display: block; font-size: 14pt; line-height: 1.2; }
+  .kpi span { color: #666; font-size: 8.4pt; }
+  table { border-collapse: collapse; width: 100%; font-size: 8.8pt; }
+  th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid #eee; }
+  th { color: #666; font-weight: 600; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  img { width: 100%; display: block; margin: 4px 0; }
+  .muted { color: #666; font-size: 8.4pt; }
+  code { font-size: 0.88em; }
+  .foot { margin-top: 12px; color: #777; font-size: 8pt; }
+</style>
+</head>
+<body>
+
+<h1>Predicting hotel cancellations at booking time</h1>
+<p class="sub">Kaggle ML assignment · Hotel booking demand dataset (119,390 bookings, two hotels in Portugal, 2015–2017)</p>
+
+<h2>The problem</h2>
+<p><b>37% of bookings are cancelled</b>, which is about <b>EUR 7.7M of room revenue a year</b>. When a cancellation comes late, the room stands empty. The revenue manager at "Hotel Atlântico" (a made-up name) asks: <i>the moment a booking comes in, how likely is it to be cancelled, so I can resell that room in advance?</i></p>
+
+<h2>The ML solution</h2>
+<p>A <b>binary classifier</b> gives every new booking a probability of cancellation, using only what is known when the booking is made. The hotel puts the riskiest rooms back on sale (controlled overbooking). This earns money when the guest really cancels. It costs money when the guest shows up and has to be moved to another hotel. The cut-off is chosen to <b>maximise profit in euros</b>, not accuracy.</p>
+
+<h2>Results on the test set (arrivals Jan–Aug 2017, opened once)</h2>
+<div class="kpis">
+  <div class="kpi"><b>0.821</b><span>ROC-AUC (baseline 0.50)</span></div>
+  <div class="kpi"><b>81.8%</b><span>of flagged bookings really cancel</span></div>
+  <div class="kpi"><b>51%</b><span>of all cancellations caught in advance</span></div>
+  <div class="kpi"><b>≈ EUR 1.1M</b><span>net extra profit in 8 months, after paying for walked guests</span></div>
+</div>
+
+<div class="grid">
+  <div>
+    <h2>How it was built</h2>
+    <ul>
+      <li><b>01_eda:</b> story, EDA, leakage audit, cleaning, time-based split → CSV checkpoints</li>
+      <li><b>02_train:</b> baseline vs logistic regression vs random forest vs gradient boosting, tuning, model choice</li>
+      <li><b>03_evaluate:</b> test metrics, calibration, profit-based threshold, feature importance</li>
+    </ul>
+
+    <h2>Validation ROC-AUC (Jul–Dec 2016)</h2>
+    <table>
+      <tr><th>Model</th><th class="n">ROC-AUC</th><th class="n">PR-AUC</th></tr>
+      <tr><td>Baseline (nobody cancels)</td><td class="n">0.500</td><td class="n">0.369</td></tr>
+      <tr><td><b>Logistic regression (chosen)</b></td><td class="n"><b>0.819</b></td><td class="n"><b>0.789</b></td></tr>
+      <tr><td>Random forest</td><td class="n">0.786</td><td class="n">0.754</td></tr>
+      <tr><td>Gradient boosting</td><td class="n">0.809</td><td class="n">0.768</td></tr>
+      <tr><td>Gradient boosting, tuned (VG)</td><td class="n">0.809</td><td class="n">0.772</td></tr>
+    </table>
+    <p class="muted">The rule was set before looking: take the best model, and if another is within 0.005, take the simpler one. Logistic regression is best outright, about 0.01 ahead of gradient boosting, even after tuning.</p>
+
+    <h2>What drives cancellations</h2>
+    <p>Booking agent, deposit type, number of special requests, lead time and customer type. Guests who make special requests cancel much less often. Long lead times and some agents cancel often.</p>
+  </div>
+
+  <div>
+    <h2>No data leakage</h2>
+    <ul>
+      <li>Columns not known at booking time are removed: <code>reservation_status</code> (the answer itself), <code>assigned_room_type</code>, <code>booking_changes</code>, <code>days_in_waiting_list</code>, <code>country</code>, <code>required_car_parking_spaces</code> (0% of the 7,416 bookings with parking cancelled, so it's recorded on arrival).</li>
+      <li><b>Time-based split:</b> train Jul 2015–Jun 2016, validation Jul–Dec 2016, test 2017. The model is tested on the future, and the ~32,000 duplicate group bookings can't leak between sets.</li>
+      <li>All preprocessing sits in a scikit-learn <code>Pipeline</code>, fitted on training data only.</li>
+      <li><b>Leakage demo (VG):</b> a small demo model goes from 0.811 to 0.831 with parking, 0.826 with <code>assigned_room_type</code>, to 0.849 with <code>country</code>, and to 1.000 with <code>reservation_status</code>. Useless in production.</li>
+    </ul>
+
+    <h2>Choosing the cut-off by profit (VG)</h2>
+    <img src="figures/03_profit_threshold.png" alt="Extra profit against decision threshold on validation, peak at 0.51">
+    <p class="muted">Assumptions: resale recovers 60% of a cancelled booking's value. A walked guest costs the booking value plus EUR 75. The threshold (0.51) is chosen on validation and then applied to test unchanged.</p>
+  </div>
+</div>
+
+<h2>VG scope</h2>
+<p>Tuning with time-ordered cross-validation (<code>TimeSeriesSplit</code>) · leakage demonstration · profit-based decision threshold · permutation importance and calibration check on test.</p>
+
+<h2>Limitations and next steps</h2>
+<p>The euro figures depend on the assumed resale rate and walk cost. 2017 cancellations are slightly under-predicted, so the model should be recalibrated as new data comes in. Next: pilot on one hotel and retrain regularly.</p>
+
+<p class="foot">Runs in about 1 minute: <code>pip install -r requirements.txt</code>, then notebooks 01 → 02 → 03. Data: Antonio, Almeida &amp; Nunes (2019), <i>Data in Brief</i> 22, CC BY 4.0.</p>
+
+</body>
+</html>
